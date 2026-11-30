@@ -57,11 +57,12 @@ test("群绑定自动校验 UCAS 登录并立即生效，且保持学号和 QQ �
     assert.match(await group("member-a", "绑定状态"), /已绑定/u);
     assert.equal(loginCalls, 3);
 
-    // 15-digit numeric and 15-char alphanumeric UCAS student IDs are accepted.
-    assert.match(await group("member-c", "绑定 202628018629030"), /绑定成功/u);
+    // 15-digit numeric and 15-char alphanumeric UCAS student IDs (with or without space / slash) are accepted.
+    assert.match(await group("member-c", "绑定202628018629030"), /绑定成功/u);
     assert.equal(store.binding("member-c")?.student_id, "202628018629030");
-    assert.match(await group("member-d", "绑定 2026E8018629030"), /绑定成功/u);
+    assert.match(await group("member-d", "/绑定 2026E8018629030"), /绑定成功/u);
     assert.equal(store.binding("member-d")?.student_id, "2026E8018629030");
+    assert.match(await group("member-d", "/绑定状态"), /已绑定/u);
     assert.equal(loginCalls, 5);
 
     // Duplicate QQ or already-taken student ID should reject before calling upstream login.

@@ -10,8 +10,8 @@ function oneLine(value) {
 }
 
 const GROUP_HELP = [
-  "📌 群签到助手",
-  "· 绑定 学号 — 验证登录并绑定",
+  "📌 群签到助手（@机器人 或直接发 /指令）",
+  "· 绑定 学号 — 验证登录并绑定（如 /绑定 2026...）",
   "· 绑定状态 — 查看当前绑定",
   "· 签到 [课程名] — 当前课次单次签到",
   "· 解绑 — 解除当前绑定"
@@ -47,8 +47,16 @@ export function createGroupCommands({ store, adminId, getAdminId = () => adminId
       return ADMIN_HELP;
     }
 
-    const command = text.replace(/^(?:(?:<@!?[a-z0-9_-]+>|<qqbot-at-user\s+id="[a-z0-9_-]+"\s*\/>)\s*)+/iu, "").trim();
-    const binding = /^绑定(?:学号)?(?:\s+(\S+))?$/u.exec(command);
+    const command = text
+      .replace(/^(?:(?:<@!?[a-z0-9_-]+>|<qqbot-at-user\s+id="[a-z0-9_-]+"\s*\/>)\s*)+/iu, "")
+      .replace(/^[/／]+/u, "")
+      .trim();
+    if (command === "绑定状态") {
+      return store.binding(userId)
+        ? "✅ 当前已绑定\n· 可发送“签到”或“解绑”。"
+        : "ℹ️ 当前尚未绑定\n· 请发送“绑定 学号”。";
+    }
+    const binding = /^绑定(?:学号)?(?:\s*(\S+))?$/u.exec(command);
     if (binding) {
       if (!validStudentId(binding[1])) {
         return "⚠️ 请发送“绑定 学号”\n· 示例：@机器人 绑定 202628018629030";
@@ -73,11 +81,6 @@ export function createGroupCommands({ store, adminId, getAdminId = () => adminId
       return removed
         ? "✅ 已解除绑定\n· 如需继续使用，请重新发送“绑定 学号”。"
         : "ℹ️ 尚未绑定，无需解绑。";
-    }
-    if (command === "绑定状态") {
-      return store.binding(userId)
-        ? "✅ 当前已绑定\n· 可发送“签到”或“解绑”。"
-        : "ℹ️ 当前尚未绑定\n· 请发送“绑定 学号”。";
     }
     const sign = /^签到(?:\s+(.{1,120}))?$/u.exec(command);
     if (!sign) return GROUP_HELP;

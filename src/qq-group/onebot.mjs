@@ -21,6 +21,8 @@ function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
+const SLASH_GROUP_COMMAND = /^[/／](?:绑定状态$|解绑(?:学号)?$|绑定(?:学号)?(?:\s*\S*)?$|签到(?:\s+.{1,120})?$)/u;
+
 /**
  * Extract mention state and plain text command from an OneBot 11 message event.
  */
@@ -29,12 +31,13 @@ export function extractOneBotMessage(event, selfId) {
   const isGroup = event?.message_type === "group";
   const segments = Array.isArray(event?.message) ? event.message : null;
   if (segments) {
-    const mentioned = !isGroup || segments.some((seg) => seg?.type === "at" && String(seg.data?.qq ?? "") === botId);
+    const atBot = !isGroup || segments.some((seg) => seg?.type === "at" && String(seg.data?.qq ?? "") === botId);
     const text = segments
       .filter((seg) => seg?.type === "text" && typeof seg.data?.text === "string")
       .map((seg) => seg.data.text)
       .join("")
       .trim();
+    const mentioned = atBot || (isGroup && SLASH_GROUP_COMMAND.test(text));
     return { mentioned, text };
   }
   const raw = typeof event?.message === "string"
@@ -45,9 +48,11 @@ export function extractOneBotMessage(event, selfId) {
   }
   if (!botId) return { mentioned: false, text: "" };
   const atPattern = new RegExp(`\\[CQ:at,qq=${escapeRegExp(botId)}(?:,[^\\]]*)?\\]`, "gu");
-  const mentioned = atPattern.test(raw);
+  const atBot = atPattern.test(raw);
   const stripped = raw.replace(atPattern, "");
-  return { mentioned, text: unescapeCq(stripped).trim() };
+  const text = unescapeCq(stripped).trim();
+  const mentioned = atBot || SLASH_GROUP_COMMAND.test(text);
+  return { mentioned, text };
 }
 
 /**

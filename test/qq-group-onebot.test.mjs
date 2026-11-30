@@ -46,6 +46,20 @@ test("extractOneBotMessage 解析消息段数组、CQ 码和私聊文本", () =>
   );
   assert.deepEqual(
     extractOneBotMessage({
+      message_type: "group",
+      message: [{ type: "text", data: { text: "/绑定2026E8018682055" } }]
+    }, "999001"),
+    { mentioned: true, text: "/绑定2026E8018682055" }
+  );
+  assert.equal(
+    extractOneBotMessage({
+      message_type: "group",
+      message: [{ type: "text", data: { text: "/随便说点别的" } }]
+    }, "999001").mentioned,
+    false
+  );
+  assert.deepEqual(
+    extractOneBotMessage({
       message_type: "private",
       message: " 解绑 20260001 "
     }, "999001"),
