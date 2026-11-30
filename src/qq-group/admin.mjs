@@ -18,11 +18,53 @@ function hash(value) {
   return createHash("sha256").update(value).digest();
 }
 
-export function createGroupAdmin({ store, token }) {
+function json(response, status, data) {
+  response.writeHead(status, { "Content-Type": "application/json; charset=utf-8" }).end(JSON.stringify(data));
+}
+
+async function readBody(request) {
+  let body = "";
+  for await (const chunk of request) {
+    body += chunk;
+    if (body.length > 4096) {
+      const error = new Error("Payload Too Large");
+      error.status = 413;
+      throw error;
+    }
+  }
+  return body;
+}
+
+const validQq = (value) => typeof value === "string" && /^\d{5,16}$/u.test(value);
+
+export function createGroupAdmin({
+  store,
+  token,
+  protocol = "official",
+  getRuntime = () => null,
+  getEvents = () => [],
+  getAdminQq = () => "",
+  hasPassword = () => false,
+  onEvent = () => {}
+}) {
   const expected = hash(`Basic ${Buffer.from(`admin:${token}`).toString("base64")}`);
   const csrf = randomBytes(24).toString("hex");
   const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escape(value)}">`;
   const form = (action, label, fields) => `<form method="post" action="/${action}">${hidden("csrf", csrf)}${fields}<button>${label}</button></form>`;
+
+  function statePayload() {
+    return {
+      protocol,
+      runtime: getRuntime(),
+      groups: typeof store.groups === "function" ? store.groups() : [],
+      bindings: store.bindings(),
+      config: {
+        adminQq: getAdminQq(),
+        passwordConfigured: hasPassword()
+      },
+      events: getEvents()
+    };
+  }
 
   function page() {
     const pendingRows = store.pending();
@@ -76,18 +118,129 @@ export function createGroupAdmin({ store, token }) {
         response.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page());
         return;
       }
+      if (request.method === "GET" && request.url === "/api/state") {
+        json(response, 200, statePayload());
+        return;
+      }
+      if (request.method === "POST" && ["/api/groups", "/api/bindings", "/api/settings"].includes(request.url)) {
+        const raw = await readBody(request);
+        let payload;
+        try {
+          payload = JSON.parse(raw);
+        } catch {
+          json(response, 400, { message: "请求体必须是合法 JSON" });
+          return;
+        }
+        if (!payload || typeof payload !== "object") {
+          json(response, 400, { message: "请求参数无效" });
+          return;
+        }
+        if (request.url === "/api/groups") {
+          const { action, groupId, name, enabled } = payload;
+          const gid = typeof groupId === "string" ? groupId.trim() : "";
+          if (!validQq(gid)) {
+            json(response, 400, { message: "群号必须是 5 到 16 位数字" });
+            return;
+          }
+          if (action === "add") {
+            store.upsertGroup(gid, typeof name === "string" ? name : "", true);
+            onEvent(`后台添加群白名单 ${gid}`);
+            json(response, 200, { ok: true, groups: store.groups() });
+            return;
+          }
+          if (action === "toggle") {
+            if (typeof enabled !== "boolean") {
+              json(response, 400, { message: "enabled 必须是布尔值" });
+              return;
+            }
+            const res = store.setGroupEnabled(gid, enabled);
+            if (!res.changes) {
+              json(response, 404, { message: "群号不存在" });
+              return;
+            }
+            onEvent(`后台${enabled ? "启用" : "停用"}群 ${gid}`);
+            json(response, 200, { ok: true, groups: store.groups() });
+            return;
+          }
+          if (action === "remove") {
+            const res = store.removeGroup(gid);
+            if (!res.changes) {
+              json(response, 404, { message: "群号不存在" });
+              return;
+            }
+            onEvent(`后台移除群白名单 ${gid}`);
+            json(response, 200, { ok: true, groups: store.groups() });
+            return;
+          }
+          json(response, 400, { message: "未知群管理操作" });
+          return;
+        }
+        if (request.url === "/api/bindings") {
+          const { action, qq, student } = payload;
+          const q = typeof qq === "string" ? qq.trim() : "";
+          const s = typeof student === "string" ? student.trim() : "";
+          if (!validOpenId(q) || !validStudentId(s)) {
+            json(response, 400, { message: "QQ 号或学号格式无效" });
+            return;
+          }
+          if (action === "unbind") {
+            store.unbind(q, s);
+            onEvent(`后台解绑学号 ${s}`);
+            json(response, 200, { ok: true, bindings: store.bindings() });
+            return;
+          }
+          if (action === "add") {
+            const result = store.bind(q, s);
+            if (result.status === "bound") {
+              json(response, 409, { message: `该 QQ 已绑定学号 ${result.studentId}` });
+              return;
+            }
+            if (result.status === "taken") {
+              json(response, 409, { message: "该学号已被其他 QQ 绑定" });
+              return;
+            }
+            onEvent(`后台手动绑定学号 ${s}`);
+            json(response, 200, { ok: true, bindings: store.bindings() });
+            return;
+          }
+          json(response, 400, { message: "未知绑定操作" });
+          return;
+        }
+        if (request.url === "/api/settings") {
+          const { adminQq, password } = payload;
+          if (adminQq !== undefined) {
+            if (typeof adminQq !== "string") {
+              json(response, 400, { message: "管理员 QQ 格式无效" });
+              return;
+            }
+            const trimmed = adminQq.trim();
+            if (trimmed !== "" && !validQq(trimmed)) {
+              json(response, 400, { message: "管理员 QQ 必须是 5 到 16 位数字（或留空）" });
+              return;
+            }
+            store.setConfig("admin_qq", trimmed);
+            onEvent(trimmed ? "后台更新管理员 QQ" : "后台清空管理员 QQ");
+          }
+          if (password !== undefined) {
+            if (typeof password !== "string" || password.length === 0 || password.length > 128) {
+              json(response, 400, { message: "UCAS 密码长度无效" });
+              return;
+            }
+            store.setPassword(password);
+            onEvent("后台更新 UCAS 统一密码");
+          }
+          json(response, 200, {
+            ok: true,
+            config: { adminQq: getAdminQq(), passwordConfigured: hasPassword() }
+          });
+          return;
+        }
+      }
       if (request.method !== "POST" || !["/reject", "/unbind"].includes(request.url)) {
         response.writeHead(404).end();
         return;
       }
-      let body = "";
-      for await (const chunk of request) {
-        body += chunk;
-        if (body.length > 4096) {
-          response.writeHead(413).end();
-          return;
-        }
-      }
+      const body = await readBody(request);
       const fields = new URLSearchParams(body);
       if (!timingSafeEqual(hash(fields.get("csrf") ?? ""), hash(csrf))) {
         response.writeHead(403).end();
@@ -100,8 +253,8 @@ export function createGroupAdmin({ store, token }) {
       else if (request.url === "/unbind" && validOpenId(qq) && validStudentId(student)) store.unbind(qq, student);
       else { response.writeHead(400).end(); return; }
       response.writeHead(303, { Location: "/" }).end();
-    } catch {
-      response.writeHead(500).end();
+    } catch (error) {
+      response.writeHead(error?.status === 413 ? 413 : 500).end();
     }
   });
 }

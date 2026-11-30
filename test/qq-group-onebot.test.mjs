@@ -200,3 +200,43 @@ test("OneBot 反向 WebSocket 拒绝未授权连接并在鉴权通过后正常�
     await gateway.stop();
   }
 });
+
+test("OneBot 多群白名单只响应已启用群并按来源群号回复", async () => {
+  const wss = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(wss, "listening");
+  const port = wss.address().port;
+  let socket;
+  const sentActions = [];
+  wss.on("connection", (client) => {
+    socket = client;
+    client.on("message", (raw) => sentActions.push(JSON.parse(raw.toString())));
+  });
+
+  const enabledGroups = new Set(["111111", "222222"]);
+  const gateway = createOneBotGateway({
+    isAllowedGroup: (gid) => enabledGroups.has(String(gid)),
+    isAdmin: () => false,
+    handleCommand: async ({ groupId, content }) => `${groupId}:${content}`,
+    wsUrl: `ws://127.0.0.1:${port}`,
+    token: "multi-group-token-1234"
+  });
+
+  try {
+    await gateway.start();
+    await until(() => Boolean(socket));
+
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 333333, user_id: 20001, self_id: 999001, message_id: 1, message: "[CQ:at,qq=999001] 绑定状态" }));
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 111111, user_id: 20001, self_id: 999001, message_id: 2, message: "[CQ:at,qq=999001] 绑定状态" }));
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 222222, user_id: 20002, self_id: 999001, message_id: 3, message: "[CQ:at,qq=999001] 签到" }));
+    await until(() => sentActions.length === 2);
+
+    assert.equal(sentActions[0].params.group_id, 111111);
+    assert.match(sentActions[0].params.message[1].data.text, /111111:绑定状态/u);
+    assert.equal(sentActions[1].params.group_id, 222222);
+    assert.match(sentActions[1].params.message[1].data.text, /222222:签到/u);
+  } finally {
+    await gateway.stop();
+    for (const client of wss.clients) client.terminate();
+    await new Promise((done) => wss.close(done));
+  }
+});

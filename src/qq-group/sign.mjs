@@ -9,9 +9,13 @@ function displayName(course) {
   return String(course.first.courseName ?? "").replace(/[<>\s]+/gu, " ").trim().slice(0, 100) || "未命名课程";
 }
 
-export function createGroupLoginVerifier({ password, createClient = (credentials) => new UcasClient(credentials) }) {
+export function createGroupLoginVerifier({ password, getPassword = () => password, createClient = (credentials) => new UcasClient(credentials) }) {
   return async function verifyLogin(student) {
-    const client = createClient({ username: student, password });
+    const activePassword = getPassword() || "";
+    if (!activePassword) {
+      return { ok: false, reason: "尚未配置 UCAS 密码，请先在管理后台设置。" };
+    }
+    const client = createClient({ username: student, password: activePassword });
     try {
       await client.login();
       return { ok: true };
@@ -24,12 +28,14 @@ export function createGroupLoginVerifier({ password, createClient = (credentials
   };
 }
 
-export function createGroupSign({ store, password, now = Date.now, createClient = (credentials) => new UcasClient(credentials) }) {
+export function createGroupSign({ store, password, getPassword = () => password, now = Date.now, createClient = (credentials) => new UcasClient(credentials) }) {
   return async function signNow(qq, requestedName) {
     const student = store.binding(qq)?.student_id;
     if (!student) return "请先发送“绑定 学号”。";
+    const activePassword = getPassword() || "";
+    if (!activePassword) return "尚未配置 UCAS 密码，请先在管理后台设置。";
 
-    const client = createClient({ username: student, password });
+    const client = createClient({ username: student, password: activePassword });
     let courses;
     const date = shanghaiDate(now());
     try {

@@ -3,6 +3,7 @@
 import Image from "next/image";
 import { FormEvent, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import AutomationPanel from "./automation-panel-multi";
+import QqGroupPanel from "./qq-group-panel";
 import { appUrl } from "../app-path";
 import { buildSignInUrl, DEFAULT_SIGN_METHOD, selectSignIdentifier, signMethodLabel } from "../sign-url.mjs";
 
@@ -36,7 +37,7 @@ type DirectSignResponse = {
 };
 
 type StatusKind = "idle" | "loading" | "success" | "error" | "info";
-type FeatureMode = "query" | "manual" | "automation";
+type FeatureMode = "query" | "manual" | "automation" | "qq-group";
 const AUTO_QR_TTL_MS = 5 * 1000;
 const DOWNLOAD_QR_TTL_MS = 10 * 1000;
 const OFFSET_TTL_MS = 30 * 1000;
@@ -690,6 +691,13 @@ export default function Home() {
 							>
 								自动签到
 							</button>
+							<button
+								type="button"
+								onClick={() => setFeatureMode("qq-group")}
+								className={`segmented-tab ${featureMode === "qq-group" ? "segmented-tab--active" : ""}`}
+							>
+								群签到
+							</button>
 						</nav>
 					</header>
 
@@ -1154,8 +1162,10 @@ export default function Home() {
 								)}
 							</div>
 						</section>
-					) : (
+					) : featureMode === "automation" ? (
 						<AutomationPanel />
+					) : (
+						<QqGroupPanel />
 					)}
 				</main>
 			</div>

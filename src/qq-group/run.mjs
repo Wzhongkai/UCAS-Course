@@ -58,7 +58,6 @@ async function start() {
     throw new Error("QQ_GROUP_PROTOCOL 仅支持 official 或 onebot");
   }
   const adminToken = requireSetting("QQ_GROUP_ADMIN_TOKEN", (value) => /^[!-~]{24,128}$/u.test(value));
-  const password = requireSetting("QQ_GROUP_UCAS_PASSWORD", Boolean);
   const adminHost = process.env.QQ_GROUP_ADMIN_HOST || "127.0.0.1";
   if (adminHost !== "127.0.0.1" && adminHost !== "0.0.0.0") {
     throw new Error("QQ_GROUP_ADMIN_HOST 仅允许 127.0.0.1 或 0.0.0.0");
@@ -66,14 +65,29 @@ async function start() {
   const port = Number(process.env.QQ_GROUP_ADMIN_PORT || "3111");
   if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("QQ_GROUP_ADMIN_PORT 无效");
 
+  const envPassword = process.env.QQ_GROUP_UCAS_PASSWORD ?? "";
+  if (protocol === "official" && !envPassword) {
+    throw new Error("请配置 QQ_GROUP_UCAS_PASSWORD");
+  }
+
   let directory;
-  let adminId;
-  let groupId;
-  let gatewayBuilder;
+  let envAdminId = "";
+  let groupId = "";
+  let seededGroups = [];
+  let onebotConfig = null;
 
   if (protocol === "onebot") {
-    groupId = requireSetting("QQ_GROUP_ID", validQqNumber, process.env.QQ_GROUP_ID || process.env.QQ_GROUP_OPENID || "");
-    adminId = requireSetting("QQ_GROUP_ADMIN_QQ", validQqNumber, process.env.QQ_GROUP_ADMIN_QQ || process.env.QQ_GROUP_ADMIN_OPENID || "");
+    const rawGroupIds = [process.env.QQ_GROUP_IDS || "", process.env.QQ_GROUP_ID || "", process.env.QQ_GROUP_OPENID || ""]
+      .flatMap((raw) => raw.split(","))
+      .map((item) => item.trim())
+      .filter(Boolean);
+    for (const id of rawGroupIds) {
+      if (!validQqNumber(id)) throw new Error(`群号配置无效：${id}`);
+    }
+    seededGroups = [...new Set(rawGroupIds)];
+    envAdminId = (process.env.QQ_GROUP_ADMIN_QQ || process.env.QQ_GROUP_ADMIN_OPENID || "").trim();
+    if (envAdminId && !validQqNumber(envAdminId)) throw new Error("QQ_GROUP_ADMIN_QQ 无效");
+
     const wsUrl = (process.env.QQ_GROUP_ONEBOT_WS_URL || "").trim();
     const listenPortRaw = (process.env.QQ_GROUP_ONEBOT_LISTEN_PORT || "").trim();
     if (Boolean(wsUrl) === Boolean(listenPortRaw)) {
@@ -82,29 +96,81 @@ async function start() {
     const token = requireSetting("QQ_GROUP_ONEBOT_TOKEN", (value) => /^[!-~]{16,128}$/u.test(value));
     const listenHost = process.env.QQ_GROUP_ONEBOT_LISTEN_HOST || "127.0.0.1";
     const listenPort = listenPortRaw ? Number(listenPortRaw) : undefined;
-    directory = resolve(process.env.QQ_GROUP_DATA_DIR || "data/qq-group", "onebot", groupId);
-    gatewayBuilder = ({ handleCommand }) => createOneBotGateway({
-      groupId, adminId, handleCommand, wsUrl, listenHost, listenPort, token, log
-    });
+    directory = resolve(process.env.QQ_GROUP_DATA_DIR || "data/qq-group", "onebot");
+    onebotConfig = { wsUrl, listenHost, listenPort, token };
   } else {
     const appId = requireSetting("QQ_GROUP_APP_ID", (value) => /^\d{1,32}$/u.test(value));
     groupId = requireSetting("QQ_GROUP_OPENID", validOpenId);
-    adminId = requireSetting("QQ_GROUP_ADMIN_OPENID", validOpenId);
+    envAdminId = requireSetting("QQ_GROUP_ADMIN_OPENID", validOpenId);
     directory = resolve(process.env.QQ_GROUP_DATA_DIR || "data/qq-group", appId, groupId);
-    gatewayBuilder = ({ store, signNow, verifyLogin }) => createOfficialGateway({
-      store, adminId, signNow, verifyLogin, directory
-    });
   }
 
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const store = openGroupStore(resolve(directory, "bindings.sqlite"));
-  const signNow = createGroupSign({ store, password });
-  const verifyLogin = createGroupLoginVerifier({ password });
-  const handleCommand = createGroupCommands({ store, adminId, signNow, verifyLogin });
-  const gateway = gatewayBuilder({ store, signNow, verifyLogin, handleCommand });
+  const store = openGroupStore(resolve(directory, "bindings.sqlite"), { secret: adminToken });
+
+  if (protocol === "onebot") {
+    const existingGroups = new Set(store.groups().map((item) => item.group_id));
+    for (const id of seededGroups) {
+      if (!existingGroups.has(id)) store.upsertGroup(id, "", true);
+    }
+    if (envAdminId && !store.getConfig("admin_qq")) {
+      store.setConfig("admin_qq", envAdminId);
+    }
+  }
+
+  const getPassword = () => store.getPassword() || envPassword;
+  const getAdminId = () => (protocol === "onebot" ? (store.getConfig("admin_qq") || envAdminId) : envAdminId);
+  const runtimeState = { connected: false, botQq: "", updatedAt: new Date().toISOString() };
+  let recentEvents = [];
+  const recordEvent = (message) => {
+    const safe = String(message ?? "").slice(0, 240);
+    if (!safe) return;
+    recentEvents = [{ at: new Date().toISOString(), message: safe }, ...recentEvents].slice(0, 50);
+  };
+
+  const signNow = createGroupSign({ store, getPassword });
+  const verifyLogin = createGroupLoginVerifier({ getPassword });
+  const handleCommand = createGroupCommands({
+    store,
+    adminId: envAdminId,
+    getAdminId,
+    signNow,
+    verifyLogin,
+    onEvent: recordEvent
+  });
+
+  const gateway = protocol === "onebot"
+    ? createOneBotGateway({
+      isAllowedGroup: (incomingGroupId) => store.isGroupEnabled(incomingGroupId),
+      isAdmin: (incomingUserId) => {
+        const currentAdmin = getAdminId();
+        return Boolean(currentAdmin) && String(incomingUserId) === String(currentAdmin);
+      },
+      handleCommand,
+      wsUrl: onebotConfig.wsUrl,
+      listenHost: onebotConfig.listenHost,
+      listenPort: onebotConfig.listenPort,
+      token: onebotConfig.token,
+      onStatus: (next) => {
+        runtimeState.connected = next.connected === true;
+        if (next.botQq) runtimeState.botQq = String(next.botQq);
+        runtimeState.updatedAt = next.updatedAt || new Date().toISOString();
+      },
+      log
+    })
+    : createOfficialGateway({ store, adminId: envAdminId, signNow, verifyLogin, directory });
 
   let stopped = false;
-  const admin = createGroupAdmin({ store, token: adminToken });
+  const admin = createGroupAdmin({
+    store,
+    token: adminToken,
+    protocol,
+    getRuntime: () => runtimeState,
+    getEvents: () => recentEvents,
+    getAdminQq: getAdminId,
+    hasPassword: () => Boolean(getPassword()),
+    onEvent: recordEvent
+  });
   await new Promise((done, reject) => {
     admin.once("error", reject);
     admin.listen(port, adminHost, done);

@@ -56,6 +56,8 @@ export function extractOneBotMessage(event, selfId) {
 export function createOneBotGateway({
   groupId,
   adminId,
+  isAllowedGroup = (incomingGroupId) => Boolean(groupId) && String(incomingGroupId) === String(groupId),
+  isAdmin = (incomingUserId) => Boolean(adminId) && String(incomingUserId) === String(adminId),
   handleCommand,
   wsUrl,
   listenHost = "127.0.0.1",
@@ -63,6 +65,7 @@ export function createOneBotGateway({
   token = "",
   WebSocketImpl = WebSocket,
   WebSocketServerImpl = WebSocketServer,
+  onStatus = () => {},
   log = () => {},
   reconnectMs = 3000
 }) {
@@ -122,10 +125,25 @@ export function createOneBotGateway({
     socket.send(JSON.stringify({ action, params, echo: randomUUID() }));
   }
 
+  let knownBotQq = "";
+
+  function emitStatus(connected, botQq = knownBotQq) {
+    if (botQq) knownBotQq = String(botQq);
+    try {
+      onStatus({ connected, botQq: knownBotQq, updatedAt: new Date().toISOString() });
+    } catch {}
+  }
+
   async function processEvent(event, socket) {
+    if (event?.self_id != null && !knownBotQq) {
+      knownBotQq = String(event.self_id);
+      emitStatus(true, knownBotQq);
+    }
     if (event?.post_type === "meta_event") {
       if (event.meta_event_type === "lifecycle" && event.sub_type === "connect") {
-        log(`OneBot 11 已连接（机器人 QQ ${event.self_id ?? "未知"}）`);
+        const self = event.self_id != null ? String(event.self_id) : "";
+        emitStatus(true, self);
+        log(`OneBot 11 已连接（机器人 QQ ${self || "未知"}）`);
       }
       return;
     }
@@ -137,7 +155,7 @@ export function createOneBotGateway({
 
     if (event.message_type === "group") {
       const incomingGroupId = event.group_id != null ? String(event.group_id) : "";
-      if (incomingGroupId !== String(groupId)) return;
+      if (!incomingGroupId || !isAllowedGroup(incomingGroupId)) return;
       const { mentioned, text } = extractOneBotMessage(event, selfId);
       if (!mentioned) return;
       if (!allowedRate(`group:${userId}`)) return;
@@ -149,7 +167,7 @@ export function createOneBotGateway({
       }
       if (reply) {
         sendAction(socket, "send_group_msg", {
-          group_id: Number(groupId),
+          group_id: Number(incomingGroupId),
           message: [
             { type: "at", data: { qq: userId } },
             { type: "text", data: { text: ` ${reply}` } }
@@ -160,7 +178,7 @@ export function createOneBotGateway({
     }
 
     if (event.message_type === "private") {
-      if (userId !== String(adminId)) return;
+      if (!isAdmin(userId)) return;
       const { text } = extractOneBotMessage(event, selfId);
       if (!allowedRate(`private:${userId}`)) return;
       let reply = "";
@@ -231,15 +249,18 @@ export function createOneBotGateway({
     socket.on("open", () => {
       if (version !== generation) return;
       failures = 0;
+      emitStatus(true);
       log("OneBot 11 正向 WebSocket 已连接");
     });
     socket.on("error", () => {
       if (version !== generation) return;
+      emitStatus(false);
       log("OneBot 11 连接异常，将自动重连");
     });
     socket.on("close", () => {
       if (version !== generation) return;
       if (activeSocket === socket) activeSocket = null;
+      emitStatus(false);
       scheduleReconnect();
     });
   }
@@ -269,8 +290,10 @@ export function createOneBotGateway({
         activeSocket.terminate();
       }
       attachSocket(socket, version);
+      emitStatus(true);
       socket.on("close", () => {
         if (activeSocket === socket) activeSocket = null;
+        emitStatus(false);
       });
       log("OneBot 11 反向 WebSocket 客户端已接入");
     });

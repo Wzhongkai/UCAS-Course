@@ -216,3 +216,75 @@ test("后台需要授权并支持解绑，仅在有历史申请时展示清理�
     store.close();
   }
 });
+
+test("群白名单、加密密码存储与 JSON 管理接口支持多群增删改和动态配置", { skip: !sqliteAvailable }, async () => {
+  const { openGroupStore } = await import("../src/qq-group/store.mjs");
+  const { createGroupAdmin } = await import("../src/qq-group/admin.mjs");
+  const store = openGroupStore(":memory:", { secret: "admin-secret-token-for-encryption-1234" });
+  const token = "test-admin-password-123456";
+  const server = createGroupAdmin({
+    store,
+    token,
+    protocol: "onebot",
+    getRuntime: () => ({ connected: true, botQq: "999001", updatedAt: "2026-11-30T07:00:00.000Z" }),
+    getEvents: () => [{ at: "2026-11-30T07:00:00.000Z", message: "测试事件" }],
+    getAdminQq: () => store.getConfig("admin_qq"),
+    hasPassword: () => store.hasPassword()
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const auth = { Authorization: `Basic ${Buffer.from(`admin:${token}`).toString("base64")}`, "Content-Type": "application/json" };
+  try {
+    assert.equal((await fetch(`${url}/api/state`)).status, 401);
+
+    const addGroup = await fetch(`${url}/api/groups`, {
+      method: "POST", headers: auth, body: JSON.stringify({ action: "add", groupId: "111222333", name: "测试群" })
+    });
+    assert.equal(addGroup.status, 200);
+    assert.equal(store.isGroupEnabled("111222333"), true);
+
+    const toggleGroup = await fetch(`${url}/api/groups`, {
+      method: "POST", headers: auth, body: JSON.stringify({ action: "toggle", groupId: "111222333", enabled: false })
+    });
+    assert.equal(toggleGroup.status, 200);
+    assert.equal(store.isGroupEnabled("111222333"), false);
+
+    const saveSettings = await fetch(`${url}/api/settings`, {
+      method: "POST", headers: auth, body: JSON.stringify({ adminQq: "10001", password: "ucas-shared-secret" })
+    });
+    assert.equal(saveSettings.status, 200);
+    const savedData = await saveSettings.json();
+    assert.equal(savedData.config.adminQq, "10001");
+    assert.equal(savedData.config.passwordConfigured, true);
+    assert.equal(store.getPassword(), "ucas-shared-secret");
+    assert.notEqual(store.getConfig("ucas_password_enc"), "ucas-shared-secret");
+
+    const addBinding = await fetch(`${url}/api/bindings`, {
+      method: "POST", headers: auth, body: JSON.stringify({ action: "add", qq: "20001", student: "20260001" })
+    });
+    assert.equal(addBinding.status, 200);
+    const dupBinding = await fetch(`${url}/api/bindings`, {
+      method: "POST", headers: auth, body: JSON.stringify({ action: "add", qq: "20002", student: "20260001" })
+    });
+    assert.equal(dupBinding.status, 409);
+
+    const stateRes = await fetch(`${url}/api/state`, { headers: { Authorization: auth.Authorization } });
+    assert.equal(stateRes.status, 200);
+    const state = await stateRes.json();
+    assert.equal(state.protocol, "onebot");
+    assert.equal(state.runtime.botQq, "999001");
+    assert.equal(state.groups.length, 1);
+    assert.equal(state.bindings.length, 1);
+    assert.equal(JSON.stringify(state).includes("ucas-shared-secret"), false);
+
+    const removeGroup = await fetch(`${url}/api/groups`, {
+      method: "POST", headers: auth, body: JSON.stringify({ action: "remove", groupId: "111222333" })
+    });
+    assert.equal(removeGroup.status, 200);
+    assert.equal(store.groups().length, 0);
+  } finally {
+    await new Promise((done) => server.close(done));
+    store.close();
+  }
+});
