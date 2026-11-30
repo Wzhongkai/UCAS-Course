@@ -119,10 +119,12 @@ test("OneBot 正向 WebSocket 校验鉴权、过滤群消息并完整执行绑�
     await until(() => Boolean(socket));
     assert.equal(authHeader, "Bearer secret-onebot-token-1234");
 
-    // Ignored events: other group, missing @, self message, untrusted private.
+    // Ignored events: other group, missing @, self message, official QQ bot (Q群管家), untrusted private.
     socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 999999, user_id: 20001, self_id: 999001, message_id: 1, message: [{ type: "at", data: { qq: "999001" } }, { type: "text", data: { text: "绑定 20260001" } }] }));
     socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 888888, user_id: 20001, self_id: 999001, message_id: 2, message: [{ type: "text", data: { text: "绑定 20260001" } }] }));
     socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 888888, user_id: 999001, self_id: 999001, message_id: 3, message: [{ type: "at", data: { qq: "999001" } }, { type: "text", data: { text: "绑定 20260001" } }] }));
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 888888, user_id: 2854196310, self_id: 999001, message_id: 31, message: [{ type: "at", data: { qq: "999001" } }, { type: "text", data: { text: "帮助" } }] }));
+    socket.send(JSON.stringify({ post_type: "message", message_type: "group", group_id: 888888, user_id: 20001, self_id: 999001, message_id: 32, message: [{ type: "at", data: { qq: "999001" } }, { type: "text", data: { text: "欢迎入群，请查看群公告" } }] }));
     socket.send(JSON.stringify({ post_type: "message", message_type: "private", user_id: 20001, self_id: 999001, message_id: 4, message: "已绑定" }));
     await gateway.idle();
     assert.equal(sentActions.length, 0);

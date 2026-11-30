@@ -21,7 +21,8 @@ function escapeRegExp(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-const SLASH_GROUP_COMMAND = /^[/／](?:绑定状态$|解绑(?:学号)?$|绑定(?:学号)?(?:\s*\S*)?$|签到(?:\s+.{1,120})?$)/u;
+const SLASH_GROUP_COMMAND = /^[/／](?:帮助$|菜单$|指令$|help$|绑定状态$|解绑(?:学号)?$|绑定(?:学号)?(?:\s*\S*)?$|签到(?:\s+.{1,120})?$)/iu;
+const KNOWN_BOT_QQ = /^(?:2854\d{6}|3889\d{6,})$/u;
 
 /**
  * Extract mention state and plain text command from an OneBot 11 message event.
@@ -112,7 +113,7 @@ export function createOneBotGateway({
     return true;
   }
 
-  function allowedRate(senderKey) {
+  function allowedRate(senderKey, limit = 8) {
     const minute = Math.floor(Date.now() / 60_000);
     const item = rates.get(senderKey);
     if (rates.size > 2000) {
@@ -122,7 +123,7 @@ export function createOneBotGateway({
     }
     const next = item?.minute === minute ? { minute, count: item.count + 1 } : { minute, count: 1 };
     rates.set(senderKey, next);
-    return next.count <= 20;
+    return next.count <= limit;
   }
 
   function sendAction(socket, action, params) {
@@ -156,6 +157,7 @@ export function createOneBotGateway({
     const selfId = event.self_id != null ? String(event.self_id) : "";
     const userId = event.user_id != null ? String(event.user_id) : "";
     if (!userId || (selfId && userId === selfId)) return;
+    if (event.is_robot === true || event.sender?.is_robot === true || KNOWN_BOT_QQ.test(userId)) return;
     if (!rememberMessageId(event.message_id)) return;
 
     if (event.message_type === "group") {

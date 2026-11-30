@@ -82,8 +82,11 @@ export function createGroupCommands({ store, adminId, getAdminId = () => adminId
         ? "✅ 已解除绑定\n· 如需继续使用，请重新发送“绑定 学号”。"
         : "ℹ️ 尚未绑定，无需解绑。";
     }
+    if (command === "" || /^(?:帮助|菜单|指令|help|\?|？)$/iu.test(command)) {
+      return GROUP_HELP;
+    }
     const sign = /^签到(?:\s+(.{1,120}))?$/u.exec(command);
-    if (!sign) return GROUP_HELP;
+    if (!sign) return "";
     const result = await signNow(userId, sign[1]);
     onEvent(`群 ${groupId} · QQ ${hintId(userId)} 发起签到：${oneLine(result)}`);
     return result;

@@ -69,6 +69,11 @@ test("群绑定自动校验 UCAS 登录并立即生效，且保持学号和 QQ �
     assert.match(await group("member-a", "<@bot> 绑定 20260002"), /已绑定学号/u);
     assert.match(await group("member-b", "绑定 20260001"), /已有绑定/u);
     assert.equal(loginCalls, 5);
+
+    // Unrecognized chatter or welcome messages must stay silent to prevent bot-to-bot loops.
+    assert.equal(await group("member-a", "嗨~，我是Q群管家，欢迎入群"), "");
+    assert.match(await group("member-a", "帮助"), /群签到助手/u);
+    assert.match(await group("member-a", ""), /群签到助手/u);
   } finally {
     store.close();
   }
