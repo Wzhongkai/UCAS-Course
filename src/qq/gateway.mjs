@@ -13,7 +13,7 @@ export function splitReply(value, size = 1400) {
   return chunks;
 }
 
-export function createGateway({ api, store, inbox, handleCommand, send, WebSocketImpl = WebSocket, log = () => {}, reconnectMs = 3000, replyRetryMs = 3000 }) {
+export function createGateway({ api, store, inbox, handleCommand, send, groupId, WebSocketImpl = WebSocket, log = () => {}, reconnectMs = 3000, replyRetryMs = 3000 }) {
   let stopped = true;
   let socket;
   let heartbeat;
@@ -122,22 +122,25 @@ export function createGateway({ api, store, inbox, handleCommand, send, WebSocke
     if (packet.t === "READY") {
       sessionId = packet.d?.session_id ?? "";
       failures = 0;
-      log("QQ 机器人已连接，等待私聊指令");
+      log(groupId ? "QQ 机器人已连接，等待群聊和私聊指令" : "QQ 机器人已连接，等待私聊指令");
       await status(true);
     } else if (packet.t === "RESUMED") {
       failures = 0;
       await status(true);
-    } else if (packet.t === "C2C_MESSAGE_CREATE") {
+    } else if (packet.t === "C2C_MESSAGE_CREATE" || (groupId && packet.t === "GROUP_AT_MESSAGE_CREATE")) {
       const data = packet.d;
-      const userId = data?.author?.user_openid || data?.author?.id;
+      const isGroup = packet.t === "GROUP_AT_MESSAGE_CREATE";
+      if (isGroup && data?.group_openid !== groupId) return;
+      const userId = isGroup ? data?.author?.member_openid : data?.author?.user_openid || data?.author?.id;
       if (!userId || data?.author?.bot || !data?.id || typeof data.content !== "string") return;
-      if (!allowed(userId)) return;
-      const receipt = await inbox.begin({ id: data.id, userId });
+      const recipient = isGroup ? `group:${userId}` : userId;
+      if (!allowed(recipient)) return;
+      const receipt = await inbox.begin({ id: data.id, userId: recipient });
       if (receipt.done) return;
       let delivery = receipt;
       if (receipt.execute) {
         let reply;
-        try { reply = await handleCommand({ userId, content: data.content }); }
+        try { reply = await handleCommand({ userId, content: data.content, ...(isGroup ? { groupId } : {}) }); }
         catch { reply = "⚠️ 暂时无法完成\n\n请稍后重试，也可发送“状态”查看当前配置。"; }
         delivery = await inbox.complete(data.id, reply);
       }

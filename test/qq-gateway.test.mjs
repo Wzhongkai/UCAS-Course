@@ -121,6 +121,56 @@ test("空回复完成收据但不发送，重复 packet 不会再次执行指令
   }
 });
 
+test("群签到网关只接收目标群的 @ 指令，并区分群成员和私聊身份", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "qq-group-gateway-test-"));
+  const inbox = createInbox({ directory, appId: "test", secret: randomBytes(32).toString("hex") });
+  const server = new WebSocketServer({ host: "127.0.0.1", port: 0 });
+  await once(server, "listening");
+  let ws;
+  let connected = false;
+  const commands = [];
+  const replies = [];
+  server.on("connection", (socket) => {
+    ws = socket;
+    socket.send(JSON.stringify({ op: 10, d: { heartbeat_interval: 1000 } }));
+    socket.on("message", (raw) => {
+      const packet = JSON.parse(raw.toString());
+      if (packet.op === 2) socket.send(JSON.stringify({ op: 0, t: "READY", s: 1, d: { session_id: "group-session" } }));
+      if (packet.op === 1) socket.send(JSON.stringify({ op: 11 }));
+    });
+  });
+  const gateway = createGateway({
+    api: { getGateway: async () => `ws://127.0.0.1:${server.address().port}`, getToken: async () => "test" },
+    store: { setRuntimeStatus: async (value) => { connected = value.connected; } },
+    inbox, groupId: "target-group",
+    handleCommand: async (command) => { commands.push(command); return "收到"; },
+    send: async (...args) => { replies.push(args); }
+  });
+  try {
+    await gateway.start();
+    await until(() => connected);
+    const message = { author: { member_openid: "member", user_openid: "ignored" }, content: "签到" };
+    ws.send(JSON.stringify({ op: 0, t: "GROUP_AT_MESSAGE_CREATE", s: 2, d: { ...message, group_openid: "other-group", id: "other-event" } }));
+    ws.send(JSON.stringify({ op: 0, t: "GROUP_AT_MESSAGE_CREATE", s: 3, d: { ...message, group_openid: "target-group", id: "target-event" } }));
+    ws.send(JSON.stringify({ op: 0, t: "C2C_MESSAGE_CREATE", s: 4, d: { id: "private-event", author: { user_openid: "admin" }, content: "待审核" } }));
+    await until(() => replies.length === 2);
+    await gateway.idle();
+    assert.deepEqual(commands, [
+      { userId: "member", groupId: "target-group", content: "签到" },
+      { userId: "admin", content: "待审核" }
+    ]);
+    assert.deepEqual(replies, [
+      ["group:member", "收到", { msgId: "target-event", msgSeq: 1 }],
+      ["admin", "收到", { msgId: "private-event", msgSeq: 1 }]
+    ]);
+  } finally {
+    await gateway.stop();
+    for (const socket of server.clients) socket.terminate();
+    await new Promise((done) => server.close(done));
+    if (resolve(directory).startsWith(resolve(tmpdir()))) await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test("QQ 回复失败后重试加密 outbox，重复事件不会再次执行管理指令", async () => {
   const directory = await mkdtemp(join(tmpdir(), "qq-reply-test-"));
   const inbox = createInbox({ directory, appId: "test", secret: randomBytes(32).toString("hex") });

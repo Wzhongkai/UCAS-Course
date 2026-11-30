@@ -18,6 +18,7 @@
     "dev:qq": "node scripts/qq-dev.mjs",
     "qq:setup": "node scripts/qq-dev.mjs --init",
     "qq:bot": "node scripts/qq-dev.mjs --bot",
+    "qq:group": "node --env-file-if-exists=.env.qq-group.local src/qq-group/run.mjs",
     "qq:build": "node scripts/qq-dev.mjs --build",
     "qq:verify": "node scripts/verify-qq-production.mjs"
   },

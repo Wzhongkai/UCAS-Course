@@ -44,7 +44,7 @@ function chooseTargetGroup(groups, currentTime) {
   return { group: unsigned.at(-1), alreadySigned: false };
 }
 
-async function resolveSignTimestamp(client, now) {
+export async function resolveSignTimestamp(client, now) {
   try {
     const startedAt = now();
     const serverTimestamp = await client.serverTimestamp();

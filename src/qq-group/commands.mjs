@@ -1,0 +1,49 @@
+import { validOpenId, validStudentId } from "./store.mjs";
+
+export function createGroupCommands({ store, adminId, signNow, verifyLogin }) {
+  return async function handleCommand({ userId, groupId, content }) {
+    if (!validOpenId(userId)) return "";
+    const text = content.trim();
+    if (!groupId) {
+      if (userId !== adminId) return "";
+      if (text === "已绑定" || text === "绑定列表") {
+        const list = store.bindings();
+        if (list.length === 0) return "目前没有已绑定成员。";
+        const preview = list.slice(0, 20).map((item) => `学号 ${item.student_id} · QQ ${item.qq_openid}`).join("\n");
+        const suffix = list.length > 20 ? "\n\n……完整列表请查看管理后台。" : "";
+        return `已绑定 ${list.length} 人\n\n${preview}${suffix}`;
+      }
+      const unbindMatch = /^解绑(?:\s+(\S+))?$/u.exec(text);
+      if (unbindMatch) {
+        if (!validStudentId(unbindMatch[1])) return "请发送“解绑 学号”。";
+        const removed = store.unbindByStudent(unbindMatch[1]);
+        return removed ? `已解绑学号 ${removed.student_id}。` : "该学号尚未绑定。";
+      }
+      return "群绑定已自动生效，无需审核。可发送“已绑定”或“解绑 学号”。";
+    }
+
+    const command = text.replace(/^(?:(?:<@!?[a-z0-9_-]+>|<qqbot-at-user\s+id="[a-z0-9_-]+"\s*\/>)\s*)+/iu, "").trim();
+    const binding = /^绑定(?:学号)?(?:\s+(\S+))?$/u.exec(command);
+    if (binding) {
+      if (!validStudentId(binding[1])) return "请发送“绑定 学号”。";
+      const pre = store.canBind(userId, binding[1]);
+      if (pre.status === "bound") return "这个 QQ 已绑定学号。如需更换，请先发送“解绑”。";
+      if (pre.status === "taken") return "该学号已有绑定，请联系管理员处理。";
+      const check = await verifyLogin(binding[1]);
+      if (!check.ok) return check.reason;
+      const result = store.bind(userId, binding[1]);
+      if (result.status === "bound") return "这个 QQ 已绑定学号。如需更换，请先发送“解绑”。";
+      if (result.status === "taken") return "该学号已有绑定，请联系管理员处理。";
+      return "绑定成功，现在可以发送“签到”。";
+    }
+    if (/^解绑(?:学号)?$/u.test(command)) {
+      const removed = store.unbindByQq(userId);
+      return removed ? "已解除绑定。如需继续使用，请重新发送“绑定 学号”。" : "尚未绑定，无需解绑。";
+    }
+    if (command === "绑定状态") {
+      return store.binding(userId) ? "已绑定，可以发送“签到”或“解绑”。" : "尚未绑定。请发送“绑定 学号”。";
+    }
+    const sign = /^签到(?:\s+(.{1,120}))?$/u.exec(command);
+    return sign ? signNow(userId, sign[1]) : "可发送“绑定 学号”“绑定状态”“解绑”或“签到”。";
+  };
+}

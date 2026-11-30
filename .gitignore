@@ -1,6 +1,7 @@
 .env
 .env.local
 .env.qq.local
+.env.qq-group.local
 qq.local.env
 data-qq-dev/
 .next/
