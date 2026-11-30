@@ -5,39 +5,28 @@ import { createGateway } from "../qq/gateway.mjs";
 import { createInbox } from "../qq/inbox.mjs";
 import { createGroupAdmin } from "./admin.mjs";
 import { createGroupCommands } from "./commands.mjs";
+import { createOneBotGateway } from "./onebot.mjs";
 import { createGroupLoginVerifier, createGroupSign } from "./sign.mjs";
 import { openGroupStore, validOpenId } from "./store.mjs";
 
 const log = (message) => console.log(`[QQ 群签到] ${message}`);
+const validQqNumber = (value) => typeof value === "string" && /^\d{5,16}$/u.test(value);
 
-function requireSetting(name, valid) {
-  const value = process.env[name] ?? "";
+function requireSetting(name, valid, value = process.env[name] ?? "") {
   if (!valid(value)) throw new Error(`请配置 ${name}`);
   return value;
 }
 
-async function start() {
+function createOfficialGateway({ store, adminId, signNow, verifyLogin, directory }) {
   const appId = requireSetting("QQ_GROUP_APP_ID", (value) => /^\d{1,32}$/u.test(value));
   const appSecret = requireSetting("QQ_GROUP_APP_SECRET", Boolean);
   const groupId = requireSetting("QQ_GROUP_OPENID", validOpenId);
-  const adminId = requireSetting("QQ_GROUP_ADMIN_OPENID", validOpenId);
-  const adminToken = requireSetting("QQ_GROUP_ADMIN_TOKEN", (value) => /^[!-~]{24,128}$/u.test(value));
   const inboxSecret = requireSetting("QQ_GROUP_INBOX_SECRET", (value) => /^[a-f0-9]{64}$/iu.test(value));
-  const password = requireSetting("QQ_GROUP_UCAS_PASSWORD", Boolean);
-  const port = Number(process.env.QQ_GROUP_ADMIN_PORT || "3111");
-  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("QQ_GROUP_ADMIN_PORT 无效");
 
-  const directory = resolve(process.env.QQ_GROUP_DATA_DIR || "data/qq-group", appId, groupId);
-  await mkdir(directory, { recursive: true, mode: 0o700 });
-  const store = openGroupStore(resolve(directory, "bindings.sqlite"));
   const inbox = createInbox({ directory, appId, secret: inboxSecret });
   const shutdown = new AbortController();
   const api = new QqClient({ appId, appSecret, signal: shutdown.signal });
   const sendPrivate = createPacedSender(api, { signal: shutdown.signal });
-  let stopped = false;
-
-  const signNow = createGroupSign({ store, password });
-  const verifyLogin = createGroupLoginVerifier({ password });
   const handleCommand = createGroupCommands({ store, adminId, signNow, verifyLogin });
   const send = async (recipient, content, { msgId, msgSeq } = {}) => {
     if (!recipient.startsWith("group:")) return sendPrivate(recipient, content, { msgId, msgSeq });
@@ -54,17 +43,77 @@ async function start() {
     api, inbox, groupId, handleCommand, send, log,
     store: { setRuntimeStatus: () => {} }
   });
+  return {
+    start: () => gateway.start(),
+    stop: async () => {
+      shutdown.abort();
+      await gateway.stop();
+    }
+  };
+}
+
+async function start() {
+  const protocol = (process.env.QQ_GROUP_PROTOCOL || "official").trim().toLowerCase();
+  if (protocol !== "official" && protocol !== "onebot") {
+    throw new Error("QQ_GROUP_PROTOCOL 仅支持 official 或 onebot");
+  }
+  const adminToken = requireSetting("QQ_GROUP_ADMIN_TOKEN", (value) => /^[!-~]{24,128}$/u.test(value));
+  const password = requireSetting("QQ_GROUP_UCAS_PASSWORD", Boolean);
+  const adminHost = process.env.QQ_GROUP_ADMIN_HOST || "127.0.0.1";
+  if (adminHost !== "127.0.0.1" && adminHost !== "0.0.0.0") {
+    throw new Error("QQ_GROUP_ADMIN_HOST 仅允许 127.0.0.1 或 0.0.0.0");
+  }
+  const port = Number(process.env.QQ_GROUP_ADMIN_PORT || "3111");
+  if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error("QQ_GROUP_ADMIN_PORT 无效");
+
+  let directory;
+  let adminId;
+  let groupId;
+  let gatewayBuilder;
+
+  if (protocol === "onebot") {
+    groupId = requireSetting("QQ_GROUP_ID", validQqNumber, process.env.QQ_GROUP_ID || process.env.QQ_GROUP_OPENID || "");
+    adminId = requireSetting("QQ_GROUP_ADMIN_QQ", validQqNumber, process.env.QQ_GROUP_ADMIN_QQ || process.env.QQ_GROUP_ADMIN_OPENID || "");
+    const wsUrl = (process.env.QQ_GROUP_ONEBOT_WS_URL || "").trim();
+    const listenPortRaw = (process.env.QQ_GROUP_ONEBOT_LISTEN_PORT || "").trim();
+    if (Boolean(wsUrl) === Boolean(listenPortRaw)) {
+      throw new Error("请配置 QQ_GROUP_ONEBOT_WS_URL 或 QQ_GROUP_ONEBOT_LISTEN_PORT（二选一）");
+    }
+    const token = requireSetting("QQ_GROUP_ONEBOT_TOKEN", (value) => /^[!-~]{16,128}$/u.test(value));
+    const listenHost = process.env.QQ_GROUP_ONEBOT_LISTEN_HOST || "127.0.0.1";
+    const listenPort = listenPortRaw ? Number(listenPortRaw) : undefined;
+    directory = resolve(process.env.QQ_GROUP_DATA_DIR || "data/qq-group", "onebot", groupId);
+    gatewayBuilder = ({ handleCommand }) => createOneBotGateway({
+      groupId, adminId, handleCommand, wsUrl, listenHost, listenPort, token, log
+    });
+  } else {
+    const appId = requireSetting("QQ_GROUP_APP_ID", (value) => /^\d{1,32}$/u.test(value));
+    groupId = requireSetting("QQ_GROUP_OPENID", validOpenId);
+    adminId = requireSetting("QQ_GROUP_ADMIN_OPENID", validOpenId);
+    directory = resolve(process.env.QQ_GROUP_DATA_DIR || "data/qq-group", appId, groupId);
+    gatewayBuilder = ({ store, signNow, verifyLogin }) => createOfficialGateway({
+      store, adminId, signNow, verifyLogin, directory
+    });
+  }
+
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const store = openGroupStore(resolve(directory, "bindings.sqlite"));
+  const signNow = createGroupSign({ store, password });
+  const verifyLogin = createGroupLoginVerifier({ password });
+  const handleCommand = createGroupCommands({ store, adminId, signNow, verifyLogin });
+  const gateway = gatewayBuilder({ store, signNow, verifyLogin, handleCommand });
+
+  let stopped = false;
   const admin = createGroupAdmin({ store, token: adminToken });
   await new Promise((done, reject) => {
     admin.once("error", reject);
-    admin.listen(port, "127.0.0.1", done);
+    admin.listen(port, adminHost, done);
   });
-  log(`管理后台 http://127.0.0.1:${port}`);
+  log(`管理后台 http://${adminHost}:${port}`);
 
   async function stop() {
     if (stopped) return;
     stopped = true;
-    shutdown.abort();
     const closing = new Promise((done) => admin.close(done));
     await gateway.stop();
     await closing;

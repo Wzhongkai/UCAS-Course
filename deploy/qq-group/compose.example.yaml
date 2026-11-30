@@ -1,0 +1,30 @@
+name: ucas-qq-group
+
+services:
+  napcat:
+    image: mlikiowa/napcat-docker:latest
+    restart: unless-stopped
+    mem_limit: 512m
+    memswap_limit: 1g
+    oom_score_adj: 500
+    env_file:
+      - ./napcat.env
+    ports:
+      - "127.0.0.1:6099:6099"
+    volumes:
+      - ./napcat-config:/app/napcat/config
+      - ./napcat-qq:/app/.config/QQ
+
+  qq-group:
+    image: ucas-qq-group:local
+    restart: unless-stopped
+    mem_limit: 128m
+    oom_score_adj: 500
+    depends_on:
+      - napcat
+    env_file:
+      - ./qq-group.env
+    ports:
+      - "127.0.0.1:3111:3111"
+    volumes:
+      - ./data:/data
