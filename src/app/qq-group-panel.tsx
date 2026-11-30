@@ -456,7 +456,7 @@ export default function QqGroupPanel() {
             <input
               type="text"
               required
-              pattern="\d{6,12}"
+              pattern="[A-Za-z0-9]{6,24}"
               value={manualStudent}
               onChange={(event) => setManualStudent(event.target.value)}
               placeholder="学号"

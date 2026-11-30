@@ -2,7 +2,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:
 import { DatabaseSync } from "node:sqlite";
 
 export const validOpenId = (value) => typeof value === "string" && /^[a-z0-9_-]{1,128}$/iu.test(value);
-export const validStudentId = (value) => typeof value === "string" && /^\d{6,12}$/u.test(value);
+export const validStudentId = (value) => typeof value === "string" && /^(?=.*\d)[A-Za-z0-9]{6,24}$/u.test(value);
 
 function sanitizeGroupName(value) {
   return String(value ?? "").replace(/[\u0000-\u001f\u007f<>]/gu, " ").replace(/\s+/gu, " ").trim().slice(0, 60);

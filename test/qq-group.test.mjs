@@ -23,7 +23,7 @@ test("群绑定自动校验 UCAS 登录并立即生效，且保持学号和 QQ �
         login: async () => {
           if (loginOutcome === "auth-fail") throw new Error("UCAS 登录失败，请检查学号和密码");
           if (loginOutcome === "network-fail") throw new Error("fetch failed");
-          assert.match(username, /^\d{6,12}$/u);
+          assert.match(username, /^(?=.*\d)[A-Za-z0-9]{6,24}$/u);
         }
       };
     }
@@ -37,6 +37,7 @@ test("群绑定自动校验 UCAS 登录并立即生效，且保持学号和 QQ �
   const group = (userId, content) => handle({ userId, groupId: "target-group", content });
   try {
     assert.match(await group("member-a", "绑定 abc"), /请发送“绑定 学号”/u);
+    assert.match(await group("member-a", "绑定 abcdef"), /请发送“绑定 学号”/u);
     assert.match(await group("member-a", "绑定状态"), /尚未绑定/u);
     assert.equal(loginCalls, 0);
 
@@ -56,10 +57,17 @@ test("群绑定自动校验 UCAS 登录并立即生效，且保持学号和 QQ �
     assert.match(await group("member-a", "绑定状态"), /已绑定/u);
     assert.equal(loginCalls, 3);
 
+    // 15-digit numeric and 15-char alphanumeric UCAS student IDs are accepted.
+    assert.match(await group("member-c", "绑定 202628018629030"), /绑定成功/u);
+    assert.equal(store.binding("member-c")?.student_id, "202628018629030");
+    assert.match(await group("member-d", "绑定 2026E8018629030"), /绑定成功/u);
+    assert.equal(store.binding("member-d")?.student_id, "2026E8018629030");
+    assert.equal(loginCalls, 5);
+
     // Duplicate QQ or already-taken student ID should reject before calling upstream login.
     assert.match(await group("member-a", "<@bot> 绑定 20260002"), /已绑定学号/u);
     assert.match(await group("member-b", "绑定 20260001"), /已有绑定/u);
-    assert.equal(loginCalls, 3);
+    assert.equal(loginCalls, 5);
   } finally {
     store.close();
   }

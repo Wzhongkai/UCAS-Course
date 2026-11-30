@@ -2,7 +2,7 @@ import { authorized, sameOrigin } from "../automation/auth.mjs";
 
 const LOOPBACK_URL = /^http:\/\/(127\.0\.0\.1|\[::1\]|localhost):(\d{1,5})$/u;
 const VALID_QQ = /^\d{5,16}$/u;
-const VALID_STUDENT = /^\d{6,12}$/u;
+const VALID_STUDENT = /^(?=.*\d)[A-Za-z0-9]{6,24}$/u;
 
 export function resolveRemoteConfig(env = process.env) {
   const rawUrl = (env.QQ_GROUP_REMOTE_URL ?? "").trim().replace(/\/+$/u, "");
