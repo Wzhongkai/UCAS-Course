@@ -166,11 +166,12 @@ export function createOneBotGateway({
         reply = "暂时无法完成操作，请稍后再试。";
       }
       if (reply) {
+        const prefix = reply.includes("\n") ? "\n" : " ";
         sendAction(socket, "send_group_msg", {
           group_id: Number(incomingGroupId),
           message: [
             { type: "at", data: { qq: userId } },
-            { type: "text", data: { text: ` ${reply}` } }
+            { type: "text", data: { text: `${prefix}${reply}` } }
           ]
         });
       }
