@@ -23,6 +23,17 @@ const MAX_NOTIFICATION_IDS = 50_000;
 const MAX_PENDING_NOTIFICATIONS = 1_000;
 const activeSenderTokens = new Set();
 export const LIBRARY_NOTIFICATION = "library_seats";
+export const X_NEWS_NOTIFICATION = "x_news";
+export const isSubscriptionNotification = (kind) => kind === LIBRARY_NOTIFICATION || kind === X_NEWS_NOTIFICATION;
+const X_NEWS_WINDOW_MS = 26 * 60 * 60_000;
+const SHANGHAI_OFFSET_MS = 8 * 60 * 60_000;
+const DAY_MS = 24 * 60 * 60_000;
+export const shanghaiDayStart = (time) => Math.floor((time + SHANGHAI_OFFSET_MS) / DAY_MS) * DAY_MS - SHANGHAI_OFFSET_MS;
+
+export function xNewsDeliveryKey(postId, userId) {
+  const recipient = createHash("sha256").update(userId).digest("hex");
+  return `x-news:${postId}:${recipient}`;
+}
 // Older releases can safely skip these queue entries during rollback.
 const LIBRARY_QUEUE_ACCOUNT = "library-self-study";
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -41,6 +52,7 @@ function emptyState() {
     notificationIds: {},
     notifications: [],
     librarySubscriptions: [],
+    xNewsSubscriptions: [],
     notificationStats: { sent: 0, failed: 0 },
     senderLease: null,
     runtimeStatus: null
@@ -138,6 +150,7 @@ async function readState(file) {
     notificationIds: parsed.notificationIds && typeof parsed.notificationIds === "object" ? parsed.notificationIds : {},
     notifications: Array.isArray(parsed.notifications) ? parsed.notifications : [],
     librarySubscriptions: Array.isArray(parsed.librarySubscriptions) ? parsed.librarySubscriptions : [],
+    xNewsSubscriptions: Array.isArray(parsed.xNewsSubscriptions) ? parsed.xNewsSubscriptions : [],
     notificationStats: parsed.notificationStats && typeof parsed.notificationStats === "object"
       ? { ...defaults.notificationStats, ...parsed.notificationStats }
       : defaults.notificationStats
@@ -524,11 +537,110 @@ export function createQqStore({
     });
   }
 
+  async function setXNewsSubscription(userId, mode) {
+    const recipient = cleanId(userId, "QQ 用户");
+    if (!["all", "quota", "off"].includes(mode)) throw new Error("资讯订阅模式无效");
+    return transact((state) => {
+      const index = state.xNewsSubscriptions.findIndex((entry) => entry.userId === recipient);
+      const current = state.xNewsSubscriptions[index];
+      if (mode === (current ? current.mode ?? "all" : "off")) return false;
+      if (mode === "off") state.xNewsSubscriptions.splice(index, 1);
+      else if (current) current.mode = mode;
+      else {
+        state.xNewsSubscriptions.push({ userId: recipient, subscriptionId: randomBytes(12).toString("hex"), since: Date.now(), mode });
+      }
+      for (const item of state.notifications) {
+        if (item.kind === X_NEWS_NOTIFICATION && item.userId === recipient && ["pending", "sending"].includes(item.status)
+          && (mode === "off" || (mode === "quota" && item.quota !== true))) {
+          if (item.status === "pending" && item.attempts === 0) {
+            const postId = /^x-news:(\d+):/u.exec(item.eventId)?.[1];
+            if (postId && item.eventId === xNewsDeliveryKey(postId, recipient)) delete state.notificationIds[item.eventId];
+          }
+          item.status = "cancelled";
+          item.updatedAt = Date.now();
+        }
+      }
+      trimTerminalHistory(state);
+      return true;
+    });
+  }
+
+  async function hasXNewsSubscription(userId) {
+    return read((state) => state.xNewsSubscriptions.some((entry) => userId === undefined || entry.userId === userId));
+  }
+
+  async function getXNewsSubscriptionMode(userId) {
+    return read((state) => {
+      const subscription = state.xNewsSubscriptions.find((entry) => entry.userId === userId);
+      return subscription ? subscription.mode ?? "all" : "off";
+    });
+  }
+
+  function xNewsRecipients(state, { id, time, quota }, now, legacyDeliveries) {
+    const startOfToday = shanghaiDayStart(now);
+    return state.xNewsSubscriptions.flatMap((sub) => {
+      if (sub.mode === "quota" && quota !== true) return [];
+      if (time < startOfToday && sub.since > time) return [];
+      const eventId = xNewsDeliveryKey(id, sub.userId);
+      if (Object.hasOwn(state.notificationIds, eventId) || legacyDeliveries.has(eventId)) return [];
+      return [{ ...sub, eventId }];
+    });
+  }
+
+  function legacyXNewsDeliveries(state) {
+    const deliveries = new Set();
+    for (const item of state.notifications) {
+      if (item.kind !== X_NEWS_NOTIFICATION || (item.status === "cancelled" && item.attempts === 0)) continue;
+      const postId = /^x-news:(\d+)$/u.exec(item.eventId)?.[1];
+      if (postId) deliveries.add(xNewsDeliveryKey(postId, item.userId));
+    }
+    return deliveries;
+  }
+
+  async function wantedXNewsPosts(posts, now = Date.now()) {
+    return read((state) => {
+      const legacyDeliveries = legacyXNewsDeliveries(state);
+      return posts.filter((post) => xNewsRecipients(state, post, now, legacyDeliveries).length > 0);
+    });
+  }
+
+  async function enqueueXNews({ id, time, content, quota = false }) {
+    if (!/^\d{1,30}$/u.test(id) || !Number.isFinite(time) || typeof content !== "string" || !content.trim() || content.length > 2500) {
+      throw new Error("X 资讯通知格式无效");
+    }
+    return transact((state) => {
+      const now = Date.now();
+      const expiresAt = time + X_NEWS_WINDOW_MS;
+      if (expiresAt <= now) return 0;
+      const legacyDeliveries = legacyXNewsDeliveries(state);
+      const recipients = xNewsRecipients(state, { id, time, quota }, now, legacyDeliveries);
+      if (!recipients.length) return 0;
+      pruneNotificationIds(state, now);
+      const pending = state.notifications.filter(({ status }) => status === "pending" || status === "sending").length;
+      if (pending + recipients.length > MAX_PENDING_NOTIFICATIONS || Object.keys(state.notificationIds).length + recipients.length > MAX_NOTIFICATION_IDS) {
+        throw new Error("QQ 通知队列已满");
+      }
+      for (const { userId, subscriptionId, eventId } of recipients) {
+        state.notificationIds[eventId] = now;
+        state.notifications.push({
+          id: `x-news-${randomBytes(16).toString("hex")}`, eventId, accountId: "x-news",
+          kind: X_NEWS_NOTIFICATION, userId, subscriptionId, content, expiresAt, quota: quota === true,
+          status: "pending", attempts: 0, nextAttemptAt: now, createdAt: now, updatedAt: now
+        });
+      }
+      return recipients.length;
+    });
+  }
+
   async function canReceiveNotification(userId, delivery) {
     if (Number.isFinite(delivery.expiresAt) && delivery.expiresAt <= Date.now()) return false;
     if (delivery.kind === LIBRARY_NOTIFICATION) {
       return read((state) => state.librarySubscriptions.some((entry) =>
         entry.userId === userId && entry.subscriptionId === delivery.subscriptionId));
+    }
+    if (delivery.kind === X_NEWS_NOTIFICATION) {
+      return read((state) => state.xNewsSubscriptions.some((entry) =>
+        entry.userId === userId && entry.subscriptionId === delivery.subscriptionId && (entry.mode !== "quota" || delivery.quota === true)));
     }
     const binding = await getBinding(delivery.accountId, userId);
     return binding?.userId === userId && allows(binding.mode, delivery.kind);
@@ -624,7 +736,7 @@ export function createQqStore({
             seen.add(entry.userId);
             if (!ready(entry)) continue;
             item ??= entry;
-            if (entry.kind !== LIBRARY_NOTIFICATION) { item = entry; break; }
+            if (!isSubscriptionNotification(entry.kind)) { item = entry; break; }
           }
           if (!item) return { item: null, exhausted };
           busyUsers.add(item.userId);
@@ -643,7 +755,7 @@ export function createQqStore({
       async function deliver(reservedItem) {
         let allowed;
         try {
-          allowed = (reservedItem.kind === LIBRARY_NOTIFICATION || await accountExists(reservedItem.accountId))
+          allowed = (isSubscriptionNotification(reservedItem.kind) || await accountExists(reservedItem.accountId))
             && await canReceiveNotification(reservedItem.userId, reservedItem);
         } catch (error) {
           const result = await finishAttempt(reservedItem.id, reservedItem.attemptToken, error);
@@ -672,7 +784,8 @@ export function createQqStore({
           // have ended. Delivery is at-least-once across process crashes.
           await send(reservedItem.userId, reservedItem.content, {
             accountId: reservedItem.accountId, kind: reservedItem.kind,
-            ...(reservedItem.kind === LIBRARY_NOTIFICATION ? { subscriptionId: reservedItem.subscriptionId } : {}),
+            ...(isSubscriptionNotification(reservedItem.kind) ? { subscriptionId: reservedItem.subscriptionId } : {}),
+            ...(reservedItem.kind === X_NEWS_NOTIFICATION ? { quota: reservedItem.quota === true } : {}),
             ...(reservedItem.expiresAt === undefined ? {} : { expiresAt: reservedItem.expiresAt })
           });
         } catch (error) {
@@ -752,6 +865,11 @@ export function createQqStore({
     unsubscribeLibrarySeats,
     hasLibrarySubscriptions,
     observeLibrarySeats,
+    setXNewsSubscription,
+    hasXNewsSubscription,
+    getXNewsSubscriptionMode,
+    wantedXNewsPosts,
+    enqueueXNews,
     canReceiveNotification,
     drainNotifications,
     getSummary,

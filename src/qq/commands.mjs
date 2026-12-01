@@ -26,6 +26,13 @@ const MAX_COURSES = 100;
 const MAX_COURSE_NAME_LENGTH = 120;
 const MAX_TEXT = 240;
 const DELETE_TTL_MS = 5 * 60_000;
+const NEWS_SUBSCRIPTION_COMMANDS = new Map([
+  ["订阅AI资讯", "all"],
+  ["订阅AI资讯全部", "all"],
+  ["订阅AI资讯额度", "quota"],
+  ["取消订阅AI资讯", "off"]
+]);
+const NEWS_SUBSCRIPTION_LABELS = { all: "全部资讯", quota: "仅额度", off: "未订阅" };
 
 const SAFE_ERROR = "操作暂时失败，请稍后重试。";
 const DEFAULT_AUTOMATION = Object.freeze({
@@ -167,6 +174,7 @@ export function createCommandHandler({
   store,
   automation = DEFAULT_AUTOMATION,
   libraryQuery = fetchLibrarySeats,
+  xNewsEnabled = process.env.QQ_X_NEWS_ENABLED === "1",
   ucasClientFactory = (credentials) => new UcasClient(credentials),
   enrollment = { reserve: reserveEnrollmentAttempt, finish: finishEnrollmentAttempt, withLock: withEnrollmentLock }
 } = {}) {
@@ -255,6 +263,20 @@ export function createCommandHandler({
     const trimmed = text.trim();
     if (!trimmed) return "请发送“帮助”查看可用指令。";
 
+    const newsCommand = trimmed.replace(/\s+/gu, "").replace(/ai/giu, "AI");
+    const selectedMode = NEWS_SUBSCRIPTION_COMMANDS.get(newsCommand);
+    if (xNewsEnabled && (newsCommand === "AI资讯订阅状态" || selectedMode)) {
+      const changed = selectedMode && await call(store, "setXNewsSubscription", safeUserId, selectedMode);
+      const mode = selectedMode ?? await call(store, "getXNewsSubscriptionMode", safeUserId);
+      const title = changed ? (mode === "off" ? "AI 资讯订阅已关闭" : "AI 资讯订阅已开启") : "AI 资讯订阅";
+      const fields = [["状态", NEWS_SUBSCRIPTION_LABELS[mode]]];
+      if (mode !== "off") fields.push(["检查", "每小时整点和半点（北京时间）"]);
+      return card(title, fields, {
+        icon: mode === "off" ? "🔕" : "🔔",
+        footer: "订阅AI资讯 额度 / 订阅AI资讯 全部\n取消订阅AI资讯"
+      });
+    }
+
     if (trimmed === "查询图书馆座位") {
       try { return formatLibrarySeats(await libraryQuery()); }
       catch { return card("图书馆余座暂时无法查询", [], { icon: "⚠️", footer: "请稍后重试。" }); }
@@ -294,8 +316,10 @@ export function createCommandHandler({
       }
       return wasActive ? card("管理员模式已退出", [], { icon: "✅", footer: "后续指令按本人账号权限处理。" }) : "当前未开启管理员模式。";
     }
-    if (trimmed === "帮助" || trimmed === "菜单") return identity ? helpMessage(true, "admin") : helpMessage(role);
-    if (trimmed === "管理员帮助" || trimmed === "管理菜单") return role ? helpMessage(true, "admin") : "";
+    if (trimmed === "帮助" || trimmed === "菜单" || trimmed === "目录") {
+      return helpMessage(role, identity ? "admin" : "main", { xNews: xNewsEnabled });
+    }
+    if (trimmed === "管理员帮助" || trimmed === "管理菜单") return helpMessage(role, "admin", { xNews: xNewsEnabled });
     if (trimmed === "我的ID" || trimmed === "我的 ID") {
       return card("我的 QQ ID", [{ label: "QQ ID", value: safeUserId }], { footer: "可使用“绑定学号 学号 密码”自助绑定。" });
     }

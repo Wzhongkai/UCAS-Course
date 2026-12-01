@@ -1,5 +1,5 @@
 import { createServer } from "node:net";
-import { createQqStore, LIBRARY_NOTIFICATION } from "./store.mjs";
+import { createQqStore, isSubscriptionNotification } from "./store.mjs";
 import { createCommandHandler } from "./commands.mjs";
 import { readPublicSettings } from "../automation/store.mjs";
 import { QqClient, createPacedSender } from "./client.mjs";
@@ -43,7 +43,7 @@ if (process.env.QQ_BOT_ENABLED !== "1" || !process.env.QQ_BOT_APP_ID || !process
             beforeSend: async () => {
               // Recheck after the send queue's pacing delay. A binding may
               // have been revoked while an older message was waiting.
-              const accountExists = delivery.kind === LIBRARY_NOTIFICATION
+              const accountExists = isSubscriptionNotification(delivery.kind)
                 || (await readPublicSettings()).accounts.some((account) => account.id === delivery.accountId);
               const allowed = accountExists && await store.canReceiveNotification(userId, delivery);
               if (!allowed) {

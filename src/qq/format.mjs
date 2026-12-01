@@ -165,7 +165,8 @@ const USER_HELP_FOR_ADMIN = [
   "  进入管理员模式 / 管理员帮助"
 ].join("\n");
 
-export function helpMessage(isAdmin = false, section = "main") {
-  if (section === "admin") return isAdmin ? ADMIN_HELP : "";
-  return isAdmin ? USER_HELP_FOR_ADMIN : USER_HELP;
+export function helpMessage(isAdmin = false, section = "main", { xNews = false } = {}) {
+  const help = section === "admin" ? (isAdmin ? ADMIN_HELP : "") : (isAdmin ? USER_HELP_FOR_ADMIN : USER_HELP);
+  if (!help || !xNews) return help;
+  return `${help}\n\n▸ AI 资讯与额度（免绑定）\n  订阅AI资讯 额度 / 订阅AI资讯 全部\n  取消订阅AI资讯 / AI资讯订阅状态`;
 }

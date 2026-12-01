@@ -1,0 +1,18 @@
+[Unit]
+Description=Fetch and queue subscribed QQ AI news
+Wants=network-online.target
+After=network-online.target ucas-course.service
+
+[Service]
+Type=oneshot
+User=deploy
+Group=deploy
+WorkingDirectory=/srv/ucas-course-root/current
+Environment=QQ_X_NEWS_ENABLED=1
+Environment=AUTO_SIGN_DATA_DIR=/var/lib/ucas-course
+ExecStart=/opt/node24-current/bin/node --env-file=.env.local scripts/push-x-news.mjs --enqueue
+TimeoutStartSec=5min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/ucas-course
