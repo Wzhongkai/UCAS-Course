@@ -147,7 +147,7 @@ npm run dev:qq
 
 机器人在北京时间每小时的 `:00` 和 `:30` 检查 ChatGPT / Codex、Google Antigravity 和 Claude 的公开帖子。每次检查会补发当天可抓取、符合订阅模式且尚未向该订阅者推送的帖子。每篇帖子单独发送一条私聊。译文保留正文分段，段间最多一行空行。配图用 `[图片]` 或 `[图片 × 2]` 标记，帖末附北京时间和原帖链接。翻译失败的段落保留原文。
 
-在 QQ 私聊机器人进程的环境中设置 `QQ_X_NEWS_ENABLED=1`，重启后即可看到订阅入口。Linux 上可用下面的 systemd 单元安排轮询。安装前按实际部署填写服务单元中的运行用户、项目路径、Node.js 路径和数据目录，并确保轮询脚本使用与私聊机器人相同的 `QQ_BOT_APP_ID` 和 `AUTO_SIGN_DATA_DIR`。安装单元后运行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now ucas-x-news.timer`。[服务单元](deploy/ucas-x-news.service) · [定时单元](deploy/ucas-x-news.timer)
+在 QQ 私聊机器人进程的环境中设置 `QQ_X_NEWS_ENABLED=1`，重启后即可看到订阅入口。Linux 上可用下面的 systemd 单元安排轮询。安装前替换服务模板中的 `@@RUN_USER@@`、`@@PROJECT_DIR@@`、`@@NODE_BIN@@` 和 `@@DATA_DIR@@`。轮询脚本从项目目录的 `.env.local` 读取机器人配置，需与私聊进程使用相同的 `QQ_BOT_APP_ID` 和 `AUTO_SIGN_DATA_DIR`。安装单元后运行 `sudo systemctl daemon-reload` 和 `sudo systemctl enable --now ucas-x-news.timer`。[服务模板](deploy/ucas-x-news.service) · [定时单元](deploy/ucas-x-news.timer)
 
 可以先在项目根目录预览一条额度公告。预览只输出到终端。
 

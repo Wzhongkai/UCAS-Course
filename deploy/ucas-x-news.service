@@ -5,14 +5,14 @@ After=network-online.target ucas-course.service
 
 [Service]
 Type=oneshot
-User=deploy
-Group=deploy
-WorkingDirectory=/srv/ucas-course-root/current
+User=@@RUN_USER@@
+Group=@@RUN_USER@@
+WorkingDirectory=@@PROJECT_DIR@@
 Environment=QQ_X_NEWS_ENABLED=1
-Environment=AUTO_SIGN_DATA_DIR=/var/lib/ucas-course
-ExecStart=/opt/node24-current/bin/node --env-file=.env.local scripts/push-x-news.mjs --enqueue
+Environment=AUTO_SIGN_DATA_DIR=@@DATA_DIR@@
+ExecStart=@@NODE_BIN@@ --env-file=.env.local scripts/push-x-news.mjs --enqueue
 TimeoutStartSec=5min
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
-ReadWritePaths=/var/lib/ucas-course
+ReadWritePaths=@@DATA_DIR@@
